@@ -146,7 +146,7 @@ v11.11 发布文件：
 |---|---|
 | 文件 | `reframework/autorun/marvis_re9_trainer.lua` |
 | 大小 | 53,397 字节 |
-| 行数 | 1,094 |
+| 行数 | 1,148 |
 | SHA256 | `3E84360A6C6B75A02D60EB85EF477A3D791035F9D770B95A878A90A85C35A5E9` |
 
 Windows 校验命令：

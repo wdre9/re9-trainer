@@ -5,9 +5,14 @@
 
 ## [v11.11] - 2026-10-29
 
+> v11.5–v11.10 为本地迭代版本，未单独打 tag 或发布 Release；以下变更按 v11.4 → v11.11 的源码差异整理。
+
 ### Changed
-- 无后坐力补瞄准晃动链路 CameraAimShakeController（request / setRate / addRate / setSpeedRate / onApply），HOOK_GEN 升至 27
-- 版本号同步升至 v11.11；文件哈希更新：53,397 字节 / 1,094 行，SHA256 `3E84360A6C6B75A02D60EB85EF477A3D791035F9D770B95A878A90A85C35A5E9`
+- 无后坐力（v11.10–v11.11）：按实测方法重写。相机侧 Hook `app.CameraRecoilController`（request / setRate / updateRecoil / onApply），武器侧 Hook `app.PlayerGun.setAddRecoilShakeRate` 从源头掐断 `_RecoilShakeRate` 写入（v11.10）；补充瞄准晃动链路 `app.CameraAimShakeController`（request / setRate / addRate / setSpeedRate / onApply），不拦 onUpdate 以免锁定瞄准态（v11.11）；`HOOK_GEN` 升至 27，调试计数新增 `nrc_hit`，安装日志输出命中数
+- 快速射击（v11.5 / v11.7）：改用 getComponent 链路获取活动的 `app.PlayerEquipment` 实例；仅写 `_ShotInterval` / `_CalcShotInterval`（0.005）与 `_ExcessShotInterval`（0.0），移除不存在的 `_AddShotInterVal`；新增读回诊断 `rf_readback` / `rf_pe`
+- 高伤害（v11.9）：废弃跨帧队列方案，改为在 Hook 内直接改写伤害参数 `args[3]`（沿用 thaaaef 已验证方案），两枪击杀表现不变
+- 调试签名 dump 扩展：扫描 `app.PlayerGun` / `app.PlayerEquipment` / `app.CameraAimShakeController` 中与射击、散布、后坐力相关的方法名
+- 版本号同步升至 v11.11；文件哈希更新：53,397 字节 / 1,148 行，SHA256 `3E84360A6C6B75A02D60EB85EF477A3D791035F9D770B95A878A90A85C35A5E9`
 
 ## [v11.4] - 2026-10-28
 
@@ -16,7 +21,7 @@
 - README 与 N 网描述已同步移除该功能条目
 
 ### Changed
-- 版本号同步升至 v11.4；文件哈希更新：49,763 字节 / 1,045 行，SHA256 `7908763B8B52BCF2A5DB05A5FAF2BC22BAFAFFA121FFB029A0128BF3F00872B3`
+- 版本号同步升至 v11.4；文件哈希更新：49,763 字节 / 1,095 行，SHA256 `7908763B8B52BCF2A5DB05A5FAF2BC22BAFAFFA121FFB029A0128BF3F00872B3`
 
 ### Fixed
 - 无功能回归：no_reload / inf_ammo / rapid_fire 等其余功能均未受影响
