@@ -7,7 +7,7 @@
 -- Foundation, either version 3 of the License, or (at your option) any later version.
 
 --[[
-    wdre9 RE9 Trainer v11.12
+    wdre9 RE9 Trainer v11.13
     Resident Evil 9 / BIOHAZARD requiem — REFramework Lua Mod
     简体中文 / English 双文 UI，一键切换
     Author: wdre9 (self-developed, API patterns verified against community trainers)
@@ -93,7 +93,8 @@ local function T(k) return (L[C.lang] and L[C.lang][k]) or L.zh[k] or k end
 -- ═══════════════════════════════════════════════════════════════════════
 
 local R = {
-    hooks_ok = false,
+    hooks_ok = false,      -- 注册流程已跑完(不再重试); 是否有缺失看 hook_report
+    hook_missing = {},     -- 当前游戏版本里找不到的类型/方法/字段
     hp_ref = nil,
     god_orig = nil,        -- God 开启前原状态缓存(关闭时恢复, 不覆盖剧情/其他mod)
     reloading = false,     -- v10: 换弹进行中标志 (PlayerEquipment.startReload/execReload/endReload)
@@ -541,24 +542,48 @@ end
 
 local HOOK_GEN = 27  -- v11.11: 无后坐力补瞄准晃动链路 CameraAimShakeController
 
+-- 失效/部分失效的块 + 具体缺失的成员, 供日志和调试面板显示
+local function hook_report(reg)
+    local out = {}
+    for name, st in pairs(reg or {}) do
+        if st ~= "installed" then out[#out + 1] = st:upper() .. " " .. name end
+    end
+    for what in pairs(R.hook_missing) do out[#out + 1] = "lost " .. what end
+    table.sort(out)
+    return out
+end
+
 local function install_hooks()
     -- H1: 逐块注册状态表(pending/installed/missing/failed), 重试只处理 failed;
     --     类型/方法缺失记为 missing(不重复重试); 实际 sdk.hook 成功才写 installed, 消除假成功
     local reg = _G.__MARVIS_TRAINER_HOOK_REG__ or {}
     _G.__MARVIS_TRAINER_HOOK_REG__ = reg
     local function _reg(name, fn)
-        if reg[name] == "installed" then return end
+        if reg[name] ~= nil and reg[name] ~= "failed" then return end
+        reg[name] = nil
         local ok, err = pcall(fn)
         if ok then
-            reg[name] = "installed"
+            -- fn 内 _missing() 写入的 missing/partial 不能被覆盖成 installed
+            reg[name] = reg[name] or "installed"
         else
             reg[name] = "failed"
             if log then log.warn("[Trainer] Hook block failed: " .. name .. " (" .. tostring(err) .. ")") end
         end
     end
-    -- 块内类型/方法缺失时调用: 标记 missing, 不重复重试
-    local function _missing(name)
-        if reg[name] ~= "installed" then reg[name] = "missing" end
+    -- 块内类型/方法缺失时调用: 标记 missing(整块失效) 或 partial(部分失效), 不重复重试
+    local function _missing(name, what, partial)
+        reg[name] = partial and "partial" or "missing"
+        R.hook_missing[name .. ": " .. what] = true
+    end
+    -- 只检查成员是否存在, 不挂 hook
+    local function _check(name, tn, getter, members)
+        local td = sdk.find_type_definition(tn)
+        if not td then _missing(name, tn) return end
+        local lost = {}
+        for _, mn in ipairs(members) do
+            if not td[getter](td, mn) then lost[#lost + 1] = mn end
+        end
+        for _, mn in ipairs(lost) do _missing(name, tn .. "." .. mn, #lost < #members) end
     end
     -- 版本化全局标记: 仅当标记等于当前世代才考虑跳过注册;
     -- 若存在 failed 块则继续补装(避免永久假成功)
@@ -577,16 +602,28 @@ local function install_hooks()
     -- God mode: v10.17 改为纯 tick 实现(set_Invincible + setNoDieCharacter + 每帧回血)
     -- 不再挂 任何 HitPoint 方法 —— 之前的地址判定会误伤, 把怪物伤害/致死一起拦掉
     _reg("god", function()
-        -- 无 hook; 实际逻辑在 god_tick / god_off
+        -- 无 hook; 实际逻辑在 god_tick / god_off, 这里只确认依赖的方法还在
+        _check("god", "app.HitPoint", "get_method",
+            {"set_Invincible", "setNoDieCharacter", "resetHitPoint", "get_CurrentHitPoint", "get_CurrentMaximumHitPoint"})
+    end)
+    _reg("inf_hp", function()
+        _check("inf_hp", "app.HitPoint", "get_method",
+            {"set_CurrentHitPoint", "get_CurrentHitPoint", "get_CurrentMaximumHitPoint"})
+    end)
+    _reg("rapid_fire", function()
+        _check("rapid_fire", "app.PlayerEquipment", "get_field", {"_ShotInterval", "_CalcShotInterval", "_ExcessShotInterval"})
+    end)
+    _reg("cp", function()
+        _check("cp", "app.AchievementManager", "get_field", {"_TotalClearPoint"})
     end)
 
     -- One-hit kill: v10.20 hook 里只登记目标, 所有游戏函数调用都延后到 on_frame,
     -- 避免在 hook 内重入被 hook 的函数(REFramework 会判定递归并抛异常, 连带毁掉正常伤害)
     _reg("ohk", function()
         local hp_td = sdk.find_type_definition("app.HitPoint")
-        if not hp_td then _missing("ohk") return end
+        if not hp_td then _missing("ohk", "app.HitPoint") return end
         local m = hp_td:get_method("addDamageHitPoint")
-        if not m then _missing("ohk") return end
+        if not m then _missing("ohk", "app.HitPoint.addDamageHitPoint") return end
         local gen = HOOK_GEN
         sdk.hook(m,
             function(args)
@@ -631,9 +668,11 @@ local function install_hooks()
     -- isAmmoEmpty 恒 false 双保险
     _reg("ammo", function()
         local pe_td = sdk.find_type_definition("app.PlayerEquipment")
-        if not pe_td then _missing("ammo") return end
+        if not pe_td then _missing("ammo", "app.PlayerEquipment") return end
         local m_count = pe_td:get_method("getLoadedAmmoCount")
         local m_empty = pe_td:get_method("isAmmoEmpty")
+        if not m_count then _missing("ammo", "app.PlayerEquipment.getLoadedAmmoCount", m_empty ~= nil) end
+        if not m_empty then _missing("ammo", "app.PlayerEquipment.isAmmoEmpty", m_count ~= nil) end
         local gen = HOOK_GEN
         -- v10: 不再用 hook 实参当 this(那是第一个实参, 不是接收者), 改用 pctx 解析出的 PE 实例
         if m_count then
@@ -689,8 +728,9 @@ local function install_hooks()
     --      换弹期间(R.reloading)放行, 否则装填链写不回弹数。
     _reg("setLoaded", function()
         local pg_td = sdk.find_type_definition("app.PlayerGun")
-        if not pg_td then _missing("setLoaded") return end
+        if not pg_td then _missing("setLoaded", "app.PlayerGun") return end
         local m_set = pg_td:get_method("setLoadedAmmoCount")
+        if not m_set then _missing("setLoaded", "app.PlayerGun.setLoadedAmmoCount") end
         if m_set then
             local gen = HOOK_GEN
             sdk.hook(m_set,
@@ -726,8 +766,9 @@ local function install_hooks()
     --      (旧版回写的对象是 PlayerEquipment, 没有 PlayerGun 的 _AmmoStockCountForReload, 必然失败)
     _reg("hud_consume", function()
         local pe_td = sdk.find_type_definition("app.PlayerEquipment")
-        if not pe_td then _missing("hud_consume") return end
+        if not pe_td then _missing("hud_consume", "app.PlayerEquipment") return end
         local m_c = pe_td:get_method("consumeLoading")
+        if not m_c then _missing("hud_consume", "app.PlayerEquipment.consumeLoading") end
         if m_c then
             local gen = HOOK_GEN
             sdk.hook(m_c,
@@ -750,7 +791,7 @@ local function install_hooks()
     --      (setupBeginReload 在本 build 的 PlayerGun 上不存在, 导致 R.reloading 永远是 false)
     _reg("hud_reload", function()
         local pe_td = sdk.find_type_definition("app.PlayerEquipment")
-        if not pe_td then _missing("hud_reload") return end
+        if not pe_td then _missing("hud_reload", "app.PlayerEquipment") return end
         local gen = HOOK_GEN
         local hooked = 0
         local function pre_none(args) return sdk.PreHookResult.CALL_ORIGINAL end
@@ -773,9 +814,11 @@ local function install_hooks()
             bump("rl_end")
             return rv
         end
-        hook_one(pe_td:get_method("startReload"), pre_begin, nil)
-        hook_one(pe_td:get_method("execReload"), nil, post_end)
-        hook_one(pe_td:get_method("endReload"), nil, post_end)
+        local lost = {}
+        if not hook_one(pe_td:get_method("startReload"), pre_begin, nil) then lost[#lost + 1] = "startReload" end
+        if not hook_one(pe_td:get_method("execReload"), nil, post_end) then lost[#lost + 1] = "execReload" end
+        if not hook_one(pe_td:get_method("endReload"), nil, post_end) then lost[#lost + 1] = "endReload" end
+        for _, mn in ipairs(lost) do _missing("hud_reload", "app.PlayerEquipment." .. mn, hooked > 0) end
         -- PlayerGun.setupEndReload 兜底清标志(它确实存在, 日志里一直在触发)
         local pg_td = sdk.find_type_definition("app.PlayerGun")
         local m_pg = pg_td and pg_td:get_method("setupEndReload")
@@ -799,7 +842,7 @@ local function install_hooks()
     -- Infinite throwables: skip stock consumption
     _reg("throwables", function()
         local td = sdk.find_type_definition("app.Inventory")
-        if not td then _missing("throwables") return end
+        if not td then _missing("throwables", "app.Inventory") return end
         local warned = false
         local gen = HOOK_GEN
         local hook_fn = function(args)
@@ -816,6 +859,8 @@ local function install_hooks()
         end
         local m1 = td:get_method("consumeStock(app.ItemID, System.Int32, app.ItemStockChangedEventType)")
         local m2 = td:get_method("consumeStock(app.Inventory.PanelKey, System.Int32, app.ItemStockChangedEventType)")
+        if not m1 then _missing("throwables", "app.Inventory.consumeStock(ItemID)", m2 ~= nil) end
+        if not m2 then _missing("throwables", "app.Inventory.consumeStock(PanelKey)", m1 ~= nil) end
         if m1 then sdk.hook(m1, hook_fn, nil) end
         if m2 then sdk.hook(m2, hook_fn, nil) end
     end)
@@ -848,7 +893,9 @@ local function install_hooks()
             end)
             -- H1: 仅实际注册成功才计数, 失败不进入"已命中"统计
             if ok then hooked = hooked + 1 end
+            return ok
         end
+        local hit = {}
         -- 精确匹配方法名, 避免子串误 hook 到无关方法(M6)
         for _, entry in ipairs(classes) do
             local td = sdk.find_type_definition(entry[1])
@@ -857,7 +904,7 @@ local function install_hooks()
                     local mn = meth:get_name()
                     for _, target in ipairs(entry[2]) do
                         if mn and mn:lower() == target:lower() then
-                            hook_one(meth)
+                            if hook_one(meth) then hit[entry[1] .. "." .. target] = true end
                             break
                         end
                     end
@@ -882,6 +929,12 @@ local function install_hooks()
             end
             if log then log.warn("[Trainer] No-recoil exact match miss, fell back to substring") end
         end
+        for _, entry in ipairs(classes) do
+            for _, target in ipairs(entry[2]) do
+                local full = entry[1] .. "." .. target
+                if not hit[full] then _missing("no_recoil", full, hooked > 0) end
+            end
+        end
         if log then log.info("[Trainer] No-recoil hooks installed: " .. tostring(hooked)) end
     end)
 
@@ -889,7 +942,7 @@ local function install_hooks()
     local has_failed, has_missing = false, false
     for _, st in pairs(reg) do
         if st == "failed" then has_failed = true end
-        if st == "missing" then has_missing = true end
+        if st == "missing" or st == "partial" then has_missing = true end
     end
     if has_failed then
         R.hooks_ok = false
@@ -900,7 +953,8 @@ local function install_hooks()
     R.hooks_ok = true
     if log then
         if has_missing then
-            log.info("[Trainer] Hooks installed (v10.0, some blocks missing)")
+            log.warn("[Trainer] Hooks installed (v10.0, some blocks missing)")
+            for _, line in ipairs(hook_report(reg)) do log.warn("[Trainer]   " .. line) end
         else
             log.info("[Trainer] Hooks installed (v10.0)")
         end
@@ -1120,7 +1174,10 @@ re.on_draw_ui(function()
     if C.dbg then
         local vis, _ = imgui.begin_window("wdre9 DEBUG", 0)
         if vis then
-            imgui.text("gen=" .. tostring(_G.__MARVIS_TRAINER_HOOKED__) .. "  hooks_ok=" .. tostring(R.hooks_ok))
+            imgui.text("gen=" .. tostring(_G.__MARVIS_TRAINER_HOOKED__) .. "  hooks_done=" .. tostring(R.hooks_ok))
+            local report = hook_report(_G.__MARVIS_TRAINER_HOOK_REG__)
+            imgui.text(#report == 0 and "hooks: all installed" or "hooks: PROBLEM")
+            for _, line in ipairs(report) do imgui.text("  " .. line) end
             imgui.text("reloading=" .. tostring(R.reloading) .. "  pe=" .. type_name(R.pe))
             imgui.text("gun=" .. type_name(R.gun) .. "  probe_full=" .. tostring(_plog_full))
             imgui.separator()
@@ -1145,5 +1202,5 @@ re.on_script_reset(function()
     R.god_orig = nil
 end)
 
-pcall(raw_write, "==== SESSION " .. tostring(os.date("%Y-%m-%d %H:%M:%S")) .. " v11.12 ====")
-if log then log.info("[Trainer] wdre9 RE9 Trainer v11.12 loaded") end
+pcall(raw_write, "==== SESSION " .. tostring(os.date("%Y-%m-%d %H:%M:%S")) .. " v11.13 ====")
+if log then log.info("[Trainer] wdre9 RE9 Trainer v11.13 loaded") end

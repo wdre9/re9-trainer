@@ -1,6 +1,6 @@
 # 生化危机9 安魂曲 修改器 / Resident Evil Requiem Trainer
 
-**版本 Version:** v11.12 ・ **协议 License:** GPL-3.0-or-later ・ **平台 Platform:** Windows (Steam / Epic) ・ **框架 Framework:** REFramework (Nightly)
+**版本 Version:** v11.13 ・ **协议 License:** GPL-3.0-or-later ・ **平台 Platform:** Windows (Steam / Epic) ・ **框架 Framework:** REFramework (Nightly)
 
 一个基于 [REFramework](https://github.com/praydog/REFramework) 的《生化危机9 安魂曲 / Resident Evil Requiem》游戏内修改器，提供战斗、武器、经济三类功能，界面支持简体中文与 English 一键切换。
 
@@ -140,14 +140,14 @@ This toggle makes consumables non-depleting **without filtering by item type**, 
 
 ## 文件校验 / File Verification
 
-v11.12 发布文件：
+v11.13 发布文件：
 
 | 项目 | 值 |
 |---|---|
 | 文件 | `reframework/autorun/marvis_re9_trainer.lua` |
-| 大小 | 53,431 字节 |
-| 行数 | 1,149 |
-| SHA256 | `0206B490377F3467849E855ED57F318792E918D22D5D46A9D384BB47316D2C65` |
+| 大小 | 57,043 字节 |
+| 行数 | 1,206 |
+| SHA256 | `07734ECC86E6C06D29ABDD8783133F64115E59508D35C39742D66CB5EF1AF537` |
 
 Windows 校验命令：
 
