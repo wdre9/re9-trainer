@@ -7,7 +7,7 @@
 -- Foundation, either version 3 of the License, or (at your option) any later version.
 
 --[[
-    wdre9 RE9 Trainer v11.11
+    wdre9 RE9 Trainer v11.12
     Resident Evil 9 / BIOHAZARD requiem — REFramework Lua Mod
     简体中文 / English 双文 UI，一键切换
     Author: wdre9 (self-developed, API patterns verified against community trainers)
@@ -433,25 +433,25 @@ local function rapid_reload_tick()
     if not pc then return end
     _rf_refresh = _rf_refresh + 1
     -- 每 300 帧刷新一次组件引用(应对切换武器/地图); 原值表保留, 切换实例时才重缓存
-    if _rf_refresh % 300 == 0 then
-        _rapid_pe = nil
+    local pe = _rapid_pe
+    if not pe or _rf_refresh % 15 == 0 then
+        pcall(function() local c = get_pe(); if c then pe = c end end)
     end
     if C.rapid_fire then
-        local pe = _rapid_pe
-        if not pe then
-            -- v11.5: 改用 getComponent 链路取真正开火的 PlayerEquipment 实例(与社区一致);
-            -- get_PlayerEquipment 返回对象疑似非活动武器实例, 写入间隔字段无效果
-            pcall(function() pe = get_pe() end)
-            _rapid_pe = pe
-        end
         if pe then
             -- 首次写入前缓存原值(按实例地址), 关闭/切枪时还原
             local addr = obj_addr(pe)
             if _rapid_orig.addr ~= addr then
+                if _rapid_pe and _rapid_orig.fields then
+                    for fn, v in pairs(_rapid_orig.fields) do
+                        pcall(function() _rapid_pe:set_field(fn, v) end)
+                    end
+                end
                 _rapid_orig = { addr = addr, fields = {} }
                 for _, fn in ipairs({"_ShotInterval", "_CalcShotInterval", "_ExcessShotInterval"}) do
                     pcall(function() _rapid_orig.fields[fn] = pe:get_field(fn) end)
                 end
+                _rapid_pe = pe
             end
             -- v11.7: 仅写 3 个有效字段(_ShotInterval/_CalcShotInterval/_ExcessShotInterval),
             -- _AddShotInterVal 字段不存在(REFramework 报 invalid field), 已移除
@@ -1139,10 +1139,11 @@ end)
 -- Reset 时保留 hook(_G 标记防重复)与语言选择, 仅清运行时引用
 -- H5: Reset 时清理已修改字段与引用(快速射击原值恢复; God 引用失效)
 re.on_script_reset(function()
+    if C.god then pcall(god_off) end
     pcall(restore_rapid_orig)
     R.hp_ref = nil
     R.god_orig = nil
 end)
 
-pcall(raw_write, "==== SESSION " .. tostring(os.date("%Y-%m-%d %H:%M:%S")) .. " v11.11 ====")
-if log then log.info("[Trainer] wdre9 RE9 Trainer v11.11 loaded") end
+pcall(raw_write, "==== SESSION " .. tostring(os.date("%Y-%m-%d %H:%M:%S")) .. " v11.12 ====")
+if log then log.info("[Trainer] wdre9 RE9 Trainer v11.12 loaded") end
